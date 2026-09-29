@@ -23,11 +23,11 @@ export function calcHoleNetScore(gross: number, phcp: number, si: number, holes 
 
 export function calcStablefordPoints(net: number, par: number) {
   const d = net - par;
-  if (d <= -2) return 4;
-  if (d === -1) return 3;
-  if (d === 0) return 2;
-  if (d === 1) return 1;
-  return 0;
+  if (d >= 2) return 0;
+  // 2 pts at par, +1 for every stroke under. Uncapped above eagle so an
+  // albatross (net -3) scores 5, net -4 scores 6, etc. — the old `d <= -2`
+  // branch flattened everything better than an eagle to 4.
+  return 2 - d;
 }
 
 export function calcHoleScores(grossScores: any[], phcp: number, course: any) {

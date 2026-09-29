@@ -180,7 +180,7 @@ export function buildPreviewHoleScores(coursePars: number[] | null) {
       // Rough Stableford estimate off gross-vs-par (net ≈ gross for preview
       // display; the score-entry engine overwrites these when the admin edits).
       const rel = gross - par;
-      const pts = rel <= -2 ? 4 : rel === -1 ? 3 : rel === 0 ? 2 : rel === 1 ? 1 : 0;
+      const pts = rel >= 2 ? 0 : 2 - rel; // uncapped above eagle, matches calcStablefordPoints
       rows.push({
         score_id: sid * 100 - hole, // negative, deterministic, unique
         summary_id: sid,
