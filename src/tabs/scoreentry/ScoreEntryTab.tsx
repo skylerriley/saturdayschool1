@@ -1284,13 +1284,26 @@ export function ScoreEntryTab({golfers,courses,events,signups,setSignups,leaderb
                   // Preview-mode dummy events (negative id) live only in memory —
                   // never fire server recap generation or the history rebuild for them.
                   if(selEvent.event_id<0)return;
-                  // Fire-and-forget: generate AI recap server-side after event is finalized.
-                  // Does not block or affect the UI -- failure is silent to golfers.
+                  // Fire-and-forget: generate AI recap server-side after event is
+                  // finalized. Does not block the UI, but a FAILURE IS REPORTED --
+                  // this used to swallow every error with .catch(()=>{}), which is
+                  // how the Oct 3 2026 event sat with no recap for three days before
+                  // anyone noticed. The function itself now tolerates the finalize
+                  // race (it re-reads status), so anything surfacing here is a real
+                  // fault worth an admin seeing immediately.
+                  // Non-OK HTTP and {error} bodies both count as failures: the
+                  // function returns 500 + {error} for an ineligible event, so
+                  // checking only the network promise would still hide those.
                   fetch(`${SUPABASE_URL}/functions/v1/generate-event-recap`,{
                     method:"POST",
                     headers:{"Content-Type":"application/json","Authorization":"Bearer "+SUPABASE_KEY},
                     body:JSON.stringify({event_id:selEvent.event_id}),
-                  }).catch((_:any)=>{});
+                  }).then(async(res:any)=>{
+                    const data=await res.json().catch(()=>({}));
+                    if(!res.ok||data?.error){
+                      throw new Error(data?.error||`HTTP ${res.status}`);
+                    }
+                  }).catch(reportWriteError("AI recap generation"));
                   // Fire-and-forget: rebuild the recap anti-repeat state so this
                   // event's history rows exist before anyone views it. Reads never
                   // write, so without this the first viewer would compose against

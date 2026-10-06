@@ -114,13 +114,43 @@ function extractJson(raw: string): string {
 }
 
 // ── Core logic ─────────────────────────────────────────────────────────────
+// RACE TOLERANCE (added 2026-10-06 after the Oct 3 event silently got no recap):
+// ScoreEntry's finalize handler fires this function in the same click handler
+// that schedules the "status: Completed" PATCH, so the two are in flight at
+// once. The PATCH normally lands first (~150ms, vs ~270-550ms for this function
+// to cold-start and read Postgres), which is why 15+ finalizes worked -- but the
+// margin is only a few hundred ms and it crosses the admin's phone network,
+// while our read is datacenter-local. Weak signal at the course, an iOS
+// throttle, or a warm container that reads unusually fast flips it. So a
+// not-yet-Completed status is NOT treated as fatal on the first look: re-read a
+// couple of times before giving up. Idempotent (plain GETs) and costs nothing
+// in the normal case, where the first read already sees Completed.
+const STATUS_RETRY_DELAYS_MS = [1500, 3000];
+
 async function generateRecap(eventId: number, force: boolean): Promise<{ skipped?: boolean; error?: string }> {
   // 1. Fetch event row
   const events = await sbGet(`events?event_id=eq.${eventId}&select=*`);
   if (!events.length) return { error: `Event ${eventId} not found` };
-  const event = events[0];
+  let event = events[0];
 
-  if (event.status !== "Completed") return { error: `Event ${eventId} is not Completed (status: ${event.status})` };
+  // Wait out the finalize race (see STATUS_RETRY_DELAYS_MS above) before
+  // declaring the event ineligible.
+  for (let i = 0; i < STATUS_RETRY_DELAYS_MS.length && event.status !== "Completed"; i++) {
+    const waitMs = STATUS_RETRY_DELAYS_MS[i];
+    console.log(
+      `Event ${eventId} status is "${event.status}", not Completed -- likely the finalize write is still in flight. ` +
+      `Re-reading in ${waitMs}ms (attempt ${i + 1}/${STATUS_RETRY_DELAYS_MS.length}).`
+    );
+    await new Promise(r => setTimeout(r, waitMs));
+    const rows = await sbGet(`events?event_id=eq.${eventId}&select=*`);
+    // A row that vanished mid-retry (deleted event) is a real error, not a race.
+    if (!rows.length) return { error: `Event ${eventId} not found` };
+    event = rows[0];
+  }
+
+  if (event.status !== "Completed") {
+    return { error: `Event ${eventId} is not Completed (status: ${event.status})` };
+  }
 
   // Idempotency guard
   if (event.ai_event_summary && !force) {
