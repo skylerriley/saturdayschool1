@@ -69,6 +69,70 @@ function pairKey(a: number, b: number) {
   return `${Math.min(a, b)}-${Math.max(a, b)}`;
 }
 
+// Packs seeds into GROUPS of at most maxPerGroup players, keeping every seed
+// whole. Returns the groups themselves (not a flat pool) because the caller
+// must honor these boundaries: flattening and re-slicing by an independently
+// computed size is what split a sponsor from their guest (packed runs of
+// 3/4/1 re-sliced into even 4s cuts straight through the pair).
+// Order is preserved, so caller priority (early-tee seeds first) still holds.
+function packSeeds(seedList: number[][], maxPerGroup = 4): number[][] {
+  const groups: number[][] = [];
+  let current: number[] = [];
+  seedList.forEach(seed => {
+    // A seed at/over the cap can't share a group — emit it alone. (Oversized
+    // seeds are split by the cap enforcement in the caller, never dropped.)
+    if (seed.length >= maxPerGroup) {
+      if (current.length) { groups.push(current); current = []; }
+      groups.push([...seed]);
+      return;
+    }
+    if (current.length + seed.length > maxPerGroup) { groups.push(current); current = []; }
+    current.push(...seed);
+  });
+  if (current.length) groups.push(current);
+  return groups;
+}
+
+// Evens out group sizes WITHOUT splitting a seed, by moving whole trailing
+// seed-chunks from over-full groups into under-full ones. packSeeds is greedy
+// so it can leave a lone straggler (e.g. 4,4,1); that reads badly on a
+// scorecard, and the old flat re-slice fixed it at the cost of breaking seeds.
+function balanceGroups(groups: number[][], seedOf: Map<number, number>, maxPerGroup = 4): number[][] {
+  const out = groups.map(g => [...g]);
+  // Seed-aware chunks per group, so a move never separates seed-mates.
+  const chunksOf = (g: number[]): number[][] => {
+    const chunks: number[][] = [];
+    g.forEach(id => {
+      const s = seedOf.get(id);
+      const last = chunks[chunks.length - 1];
+      if (last && seedOf.get(last[0]) === s) last.push(id);
+      else chunks.push([id]);
+    });
+    return chunks;
+  };
+  let moved = true;
+  let guard = 0;
+  while (moved && guard++ < 50) {
+    moved = false;
+    const sizes = out.map(g => g.length);
+    const minIdx = sizes.indexOf(Math.min(...sizes));
+    const maxIdx = sizes.indexOf(Math.max(...sizes));
+    if (minIdx === maxIdx || sizes[maxIdx] - sizes[minIdx] < 2) break;
+    const chunks = chunksOf(out[maxIdx]);
+    // Move the smallest trailing chunk that fits and actually improves balance.
+    for (let i = chunks.length - 1; i >= 0; i--) {
+      const c = chunks[i];
+      if (out[minIdx].length + c.length > maxPerGroup) continue;
+      if (sizes[maxIdx] - c.length < sizes[minIdx] + c.length - 1) continue;
+      out[maxIdx] = out[maxIdx].filter(id => !c.includes(id));
+      out[minIdx].push(...c);
+      moved = true;
+      break;
+    }
+  }
+  return out;
+}
+
 // Score a candidate group assignment: sum of pairing frequencies for all pairs in the group.
 // Lower = less repeated, which is what we want.
 function groupRepeatScore(group: number[], freq: Record<string, number>): number {
@@ -81,35 +145,110 @@ function groupRepeatScore(group: number[], freq: Record<string, number>): number
   return score;
 }
 
+// A guest is glued to their sponsor's group for their first few rounds (so a
+// newcomer always has their host in the group), then "graduates" to being paired
+// like any other player. Keeps the pairings fresh once a guest is a regular.
+export const GUEST_GRADUATION_ROUNDS = 4;
+
+// Counts how many rounds each guest has actually PLAYED, from the same signup
+// history the frequency map is built from. "Played" = attending Yes with a tee
+// time assigned, which is what buildPairingFrequencyMap also treats as a round.
+// Pass historical signups (exclude the event being paired) plus the events list
+// so the count can be scoped to a single season.
+export function buildGuestRoundCounts(
+  signups: { event_id: number; golfer_id: number; assigned_tee_time: string | null; attending: string }[],
+  events?: { event_id: number; date: string }[],
+  seasonYear?: number
+): Record<number, number> {
+  let rows = signups;
+  if (seasonYear != null && events) {
+    // Year is read off the "YYYY-MM-DD" string, NOT via new Date(...).
+    // getFullYear(): a date-only string parses as UTC midnight, so in a
+    // western timezone `new Date("2026-01-01").getFullYear()` is 2025 — a
+    // January event would be dropped from its own season.
+    const inSeason = new Set(
+      events.filter(e => e.date && parseInt(String(e.date).slice(0, 4), 10) === seasonYear).map(e => e.event_id)
+    );
+    rows = rows.filter(s => inSeason.has(s.event_id));
+  }
+  // De-dupe per golfer+event — a golfer can only play an event once, and a
+  // duplicated signup row shouldn't inflate the count past the threshold.
+  const seen = new Set<string>();
+  const counts: Record<number, number> = {};
+  rows.forEach(s => {
+    if (s.attending !== "Yes" || !s.assigned_tee_time) return;
+    const k = `${s.golfer_id}::${s.event_id}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    counts[s.golfer_id] = (counts[s.golfer_id] || 0) + 1;
+  });
+  return counts;
+}
+
 export function runPairingEngine(
   attendees: { golfer_id: number; sponsor_golfer_id: number | null; early_tee_request?: boolean }[],
   teeTimes: string[],
-  priorPairings?: Record<string, number>
+  priorPairings?: Record<string, number>,
+  guestRoundCounts?: Record<string, number> | Record<number, number>,
+  graduationRounds: number = GUEST_GRADUATION_ROUNDS
 ) {
   const freq = priorPairings || {};
+  const rounds = guestRoundCounts || {};
+  const attendingIds = new Set(attendees.map(a => a.golfer_id));
   const sponsorMap: Record<number, number[]> = {};
   const soloIds: number[] = [];
   const earlySet = new Set(attendees.filter(a => a.early_tee_request).map(a => a.golfer_id));
   attendees.forEach(a => {
-    if (a.sponsor_golfer_id) {
-      (sponsorMap[a.sponsor_golfer_id] = sponsorMap[a.sponsor_golfer_id] || []).push(a.golfer_id);
+    // A guest sticks with their sponsor only while BOTH are true:
+    //   • the sponsor is actually playing this event (a guest whose sponsor is
+    //     Out must still be paired — previously their seed was keyed on an
+    //     absent sponsor id and silently dropped from the field entirely), and
+    //   • the guest hasn't yet graduated (< graduationRounds rounds played).
+    // Otherwise they enter the pool as their own seed and get paired normally.
+    const played = (rounds as any)[a.golfer_id] || 0;
+    const glued =
+      a.sponsor_golfer_id != null &&
+      attendingIds.has(a.sponsor_golfer_id) &&
+      played < graduationRounds;
+    if (glued) {
+      (sponsorMap[a.sponsor_golfer_id as number] = sponsorMap[a.sponsor_golfer_id as number] || []).push(a.golfer_id);
     } else {
       soloIds.push(a.golfer_id);
     }
   });
   const seeds = soloIds.map(id => [id, ...(sponsorMap[id] || [])]);
 
+  // SAFETY NET: every attendee must appear in exactly one seed. A glued guest
+  // whose sponsor is themselves glued to someone else (guest-of-a-guest) would
+  // land in sponsorMap under a key that is never a solo seed, so its players
+  // would silently vanish from the field — the same defect class as the
+  // sponsor-is-Out bug above. Anyone not placed by the pass above is appended
+  // as their own seed rather than dropped.
+  const placed = new Set(seeds.flat());
+  attendees.forEach(a => {
+    if (!placed.has(a.golfer_id)) {
+      placed.add(a.golfer_id);
+      seeds.push([a.golfer_id]);
+    }
+  });
+
+  // Seed membership, so the balancing pass below can avoid splitting a seed.
+  const seedOf = new Map<number, number>();
+  seeds.forEach((seed, i) => seed.forEach(id => seedOf.set(id, i)));
+
   // If we have history, use a greedy variety-maximizing sort instead of pure random.
   // We assign seeds one at a time, always picking the next seed that minimizes repeat
   // pairings with whoever is already in the current group-in-progress.
-  let pool: number[];
+  // packedGroups carries SEED-ALIGNED group boundaries end to end — a flat pool
+  // can't, because any later re-slice may cut through a sponsor+guest seed.
+  let packedGroups: number[][];
   if (Object.keys(freq).length > 0) {
     // Partition seeds by early-tee status BEFORE greedy grouping, so early requesters
     // always land in the frontmost groups regardless of how many there are.
     const earlySeeds = seeds.filter(seed => seed.some(id => earlySet.has(id)));
     const otherSeeds = seeds.filter(seed => !seed.some(id => earlySet.has(id)));
 
-    const greedyOrder = (seedList: number[][]): number[] => {
+    const greedyOrder = (seedList: number[][]): number[][] => {
       const remaining = [...seedList];
       const ordered: number[][] = [];
       // Group size is measured in PLAYERS — a seed can span several players
@@ -148,20 +287,31 @@ export function runPairingEngine(
         }
         ordered.push(currentGroup);
       }
-      return ordered.flat();
+      return ordered;
     };
 
-    pool = [...greedyOrder(earlySeeds), ...greedyOrder(otherSeeds)];
+    // greedyOrder already groups by repeat-minimization; re-pack those groups as
+    // whole units so the early/other concatenation can't straddle a boundary.
+    packedGroups = packSeeds([...greedyOrder(earlySeeds), ...greedyOrder(otherSeeds)]);
   } else {
-    // No history: original random shuffle
+    // No history: random shuffle, then pack seeds into groups.
     const shuffled = [...seeds].sort(() => Math.random() - 0.5);
     const earlyFirst = shuffled.sort((a, b) => {
       const aEarly = a.some(id => earlySet.has(id)) ? 0 : 1;
       const bEarly = b.some(id => earlySet.has(id)) ? 0 : 1;
       return aEarly - bEarly;
     });
-    pool = earlyFirst.flat();
+    packedGroups = packSeeds(earlyFirst);
   }
+  packedGroups = balanceGroups(packedGroups, seedOf);
+  // Smallest groups first (earliest tee times) — preserved from the previous
+  // flat-slice behavior. Stable sort keeps early-tee seeds ahead of their peers
+  // within a size, and any group holding an early requester is pinned to the
+  // front so the early-tee promise still outranks the size preference.
+  packedGroups = packedGroups
+    .map((players, i) => ({ players, i, early: players.some(id => earlySet.has(id)) }))
+    .sort((a, b) => (a.early === b.early ? (a.players.length - b.players.length || a.i - b.i) : a.early ? -1 : 1))
+    .map(x => x.players);
 
   // Groups are keyed by tee time downstream (assigned_tee_time IS the group),
   // so a hard capacity of 4 players per tee time applies. Anyone beyond
@@ -169,20 +319,23 @@ export function runPairingEngine(
   // sends them to the waiting room. Capping the group COUNT instead (the old
   // behavior) silently produced 5-7 player groups when tee times ran short,
   // and those mega-groups then poisoned the pairing-frequency history.
-  const capacity = teeTimes.length ? teeTimes.length * 4 : Infinity;
-  const assignable = pool.slice(0, Math.min(pool.length, capacity));
-  const overflowPlayers = pool.slice(assignable.length);
-  const N = assignable.length, G = Math.max(1, Math.ceil(N / 4)), base = Math.floor(N / G), R = N % G;
-  const groups: number[][] = [];
-  let idx = 0;
-  // Smallest groups first (early tee times), largest groups last
-  for (let g = 0; g < G; g++) {
-    const size = g >= (G - R) ? base + 1 : base;
-    groups.push(assignable.slice(idx, idx + size));
-    idx += size;
-  }
-  const result: { teeTime: string | null; players: number[] }[] =
-    groups.map((players, i) => ({ teeTime: teeTimes[i] || teeTimes[teeTimes.length - 1] || null, players }));
+  // Each packed group takes one tee time, in order. Groups beyond the available
+  // tee times overflow to the waiting room WHOLE, so a sponsor+guest seed is
+  // never torn apart by the capacity cut either.
+  const maxGroups = teeTimes.length || Math.max(1, packedGroups.length);
+  const groups = packedGroups.slice(0, maxGroups);
+  const overflowPlayers = packedGroups.slice(maxGroups).flat();
+  // Belt-and-braces: a single seed bigger than 4 players (a sponsor bringing
+  // 4+ guests) is the one case that can't be honored intact — trim to the cap
+  // and send the remainder to the waiting room rather than tee off a 5-ball.
+  const trimmed = groups.map(g => {
+    if (g.length <= 4) return g;
+    overflowPlayers.push(...g.slice(4));
+    return g.slice(0, 4);
+  });
+  const result: { teeTime: string | null; players: number[] }[] = trimmed
+    .filter(players => players.length > 0)
+    .map((players, i) => ({ teeTime: teeTimes[i] || teeTimes[teeTimes.length - 1] || null, players }));
   if (overflowPlayers.length) result.push({ teeTime: null, players: overflowPlayers });
   return result;
 }

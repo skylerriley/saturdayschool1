@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { runPairingEngine, buildPairingFrequencyMap } from "../../lib/golfMath";
+import { runPairingEngine, buildPairingFrequencyMap, buildGuestRoundCounts, GUEST_GRADUATION_ROUNDS } from "../../lib/golfMath";
 import { golferName, formatDate } from "../../lib/formatters";
 import { supabase, sendPush, reportWriteError } from "../../lib/supabaseClient";
 import { BADGE_DEPRESSED_BEZEL, BEZEL_SUBTAB_RAISED, BEZEL_SUBTAB_RAISED_STRONG } from "../../tabs/leaderboard/bezelStyles";
@@ -72,7 +72,14 @@ export function PairingPanel({
     // engine can spread out repeat pairings across the season.
     const historicalSignups = signups.filter((s: any) => s.event_id !== selEventId);
     const freq = buildPairingFrequencyMap(historicalSignups);
-    const newPairings = runPairingEngine(attendees, selEvent.tee_times || [], freq);
+    // Rounds played THIS SEASON per golfer — a guest past the graduation
+    // threshold stops being auto-glued to their sponsor and gets paired like a
+    // regular, which keeps groups fresh once they're a familiar face.
+    // Year parsed off the "YYYY-MM-DD" string — new Date(dateOnly).getFullYear()
+    // is off by one for January events in western timezones (UTC-midnight parse).
+    const seasonYear = selEvent.date ? parseInt(String(selEvent.date).slice(0, 4), 10) : undefined;
+    const guestRounds = buildGuestRoundCounts(historicalSignups, events, seasonYear);
+    const newPairings = runPairingEngine(attendees, selEvent.tee_times || [], freq, guestRounds);
     const teeByGolfer: Record<number, string> = {};
     // A { teeTime: null } group means the field exceeds tee-time capacity
     // (4 per group) — those players go to the waiting room instead of

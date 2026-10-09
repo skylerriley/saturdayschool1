@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
-import { Sun, ChevronDown, Check, X, HelpCircle } from "lucide-react";
+import { Sun, ChevronDown, Check, X, HelpCircle, Trash2 } from "lucide-react";
 import { ToggleGroup, GlassPicker } from "../../components/common";
 import { PairingPanel } from "../../components/common/PairingPanel";
 import { golferName, formatDate, eventPickerLabel, shortCourseName } from "../../lib/formatters";
@@ -185,9 +185,10 @@ interface SwipeMemberRowProps {
   onToggleEarly: () => void;
   onToggleAttending: (val: string) => void;
   onToggleGuestAttending: (guestSignupId: number, guestGolferId: number, val: string, current: string) => void;
+  onRemoveGuest: (guestSignup: any) => void;
 }
 
-function SwipeMemberRow({ signup, golfer, isEarly, isMe, editable, myGuests, allGolfers, onToggleEarly, onToggleAttending, onToggleGuestAttending }: SwipeMemberRowProps) {
+function SwipeMemberRow({ signup, golfer, isEarly, isMe, editable, myGuests, allGolfers, onToggleEarly, onToggleAttending, onToggleGuestAttending, onRemoveGuest }: SwipeMemberRowProps) {
   // Swipe-for-early and In/Out toggles only work on rows the viewer owns.
   const swipeEnabled = editable && signup.attending === "Yes";
   const rowRef = useSwipeEarly(onToggleEarly, swipeEnabled);
@@ -228,12 +229,24 @@ function SwipeMemberRow({ signup, golfer, isEarly, isMe, editable, myGuests, all
       )}
       {myGuests.map((gs: any) => {
         const gg = allGolfers.find((x: any) => x.golfer_id === gs.golfer_id);
+        const guestLabel = gg ? `${gg.first_name} ${gg.last_name}` : "Guest";
         return (
           <div key={gs.signup_id} className="rsvp-row" style={{paddingLeft:20,paddingRight:14,background:"var(--gold-50)"}}>
-            <div className="rsvp-name" style={{fontSize:15,color:"var(--gold-800)",flex:1,minWidth:0}}>↳ {gg ? `${gg.first_name} ${gg.last_name}` : "Guest"} <span style={{fontSize:11,fontWeight:600,background:"var(--gold-100)",borderRadius:4,padding:"1px 5px"}}>guest</span></div>
-            <div className="rsvp-actions" style={editable?undefined:{opacity:0.55}}>
+            <div className="rsvp-name" style={{fontSize:15,color:"var(--gold-800)",flex:1,minWidth:0}}>↳ {guestLabel} <span style={{fontSize:11,fontWeight:600,background:"var(--gold-100)",borderRadius:4,padding:"1px 5px"}}>guest</span></div>
+            <div className="rsvp-actions" style={{display:"flex",alignItems:"center",gap:4,...(editable?{}:{opacity:0.55})}}>
               <button className={`rsvp-btn yes${gs.attending === "Yes" ? " active" : ""}`} disabled={!editable} onClick={() => onToggleGuestAttending(gs.signup_id, gs.golfer_id, "Yes", gs.attending)}>In</button>
               <button className={`rsvp-btn no${gs.attending === "No" ? " active" : ""}`} disabled={!editable} onClick={() => onToggleGuestAttending(gs.signup_id, gs.golfer_id, "No", gs.attending)}>Out</button>
+              {/* Remove the guest from the event entirely. In/Out only marks them
+                  absent — the signup row lingers in the field count and pairings,
+                  so a guest added by mistake previously had no way out. */}
+              <button
+                aria-label={`Remove ${guestLabel} from this event`}
+                disabled={!editable}
+                onClick={() => onRemoveGuest(gs)}
+                style={{display:"flex",alignItems:"center",justifyContent:"center",width:28,height:28,flexShrink:0,marginLeft:2,background:"none",border:"none",borderRadius:"50%",color:"var(--red-600)",cursor:editable?"pointer":"default",WebkitTapHighlightColor:"transparent"}}
+              >
+                <Trash2 size={15} strokeWidth={2.25}/>
+              </button>
             </div>
           </div>
         );
@@ -414,6 +427,33 @@ export function RSVPTab({golfers,courses,events,setEvents,signups,setSignups,sho
         supabase.from("event_signups").update({early_tee_request:next},{signup_id:s.signup_id}).catch(reportWriteError("Early tee request save"));
       return{...s,early_tee_request:next};
     }));
+  };
+
+  // Removes a guest's signup row from this event entirely. In/Out only marks a
+  // guest absent — the row stays, so it keeps showing in the field and the
+  // pairing engine still sees it. The GOLFER record is deliberately kept: guest
+  // records are reused across events (quick-add + fuzzy match both rely on
+  // them), and deleting one would orphan any historical scores.
+  const removeGuest=(gs:any)=>{
+    const gg=golfers.find((g:any)=>g.golfer_id===gs.golfer_id);
+    const label=gg?`${gg.first_name} ${gg.last_name}`:"this guest";
+    // Once a round is under way the guest may already have hole scores, which
+    // this delete would orphan (the signup row carries their tee box + playing
+    // handicap). Removing them is a score-correction job at that point, not an
+    // RSVP one. Completed events never reach here — this tab filters them out.
+    if(selEvent?.status==="In-Progress"){
+      showError(`${label} can't be removed once the round is underway — use Admin › Score Correction.`);
+      return;
+    }
+    if(!window.confirm(`Remove ${label} from this event? Their sign-up will be deleted — the guest record itself is kept for future events.`))return;
+    setSignups((p:any)=>p.filter((s:any)=>s.signup_id!==gs.signup_id));
+    // Guard matches the write guards elsewhere in this file: temp/unpersisted
+    // rows (>=1e12) and preview-mode fixtures (negative ids) have nothing to
+    // delete server-side.
+    if(gs.signup_id<1e12&&gs.signup_id>0&&!(gs.event_id>=1e12)&&gs.event_id>0)
+      supabase.from("event_signups").delete({signup_id:gs.signup_id}).catch(reportWriteError("Guest removal"));
+    showSuccess(`${label} removed from this event`);
+    scrollToTop();
   };
 
   const addGuest=async()=>{
@@ -747,9 +787,59 @@ export function RSVPTab({golfers,courses,events,setEvents,signups,setSignups,sho
                 onToggleEarly={()=>toggleEarlyTee(signup.signup_id)}
                 onToggleAttending={(val:string)=>updateAttending(signup.signup_id,val,g.golfer_id,signup.attending)}
                 onToggleGuestAttending={(gsId:number,gsGolferId:number,val:string,cur:string)=>updateAttending(gsId,val,gsGolferId,cur)}
+                onRemoveGuest={removeGuest}
               />
             );
           })}
+
+          {/* Unattached guests. Guest rows normally nest under their sponsor's
+              row, so a guest whose sponsor has NO signup row for this event (or
+              whose sponsor_golfer_id no longer resolves) rendered nowhere at all
+              — invisible in the list yet still counted in the field and fed to
+              the pairing engine, with no way to mark them Out or remove them.
+              They get their own section so every guest is always reachable. */}
+          {(()=>{
+            const orphans=eventSignups.filter((s:any)=>
+              s.is_guest_entry&&
+              !eventSignups.some((m:any)=>!m.is_guest_entry&&m.golfer_id===s.sponsor_golfer_id)
+            );
+            if(!orphans.length)return null;
+            return(
+              <div style={{marginTop:10}}>
+                <div style={{fontSize:11,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase",color:"var(--text-muted)",padding:"8px 14px 4px"}}>
+                  Guests without a sponsor in this event
+                </div>
+                {orphans.map((gs:any)=>{
+                  const gg=golfers.find((x:any)=>x.golfer_id===gs.golfer_id);
+                  const label=gg?`${gg.first_name} ${gg.last_name}`:"Guest";
+                  const sponsor=golfers.find((x:any)=>x.golfer_id===gs.sponsor_golfer_id);
+                  // Only the sponsoring member (if identifiable) or an admin may
+                  // edit — same rule the nested guest rows follow.
+                  const editable=adminMode||(!needsIdentify&&(!memberGolferId||gs.sponsor_golfer_id===memberGolferId));
+                  return(
+                    <div key={gs.signup_id} className="rsvp-row" style={{paddingLeft:20,paddingRight:14,background:"var(--gold-50)"}}>
+                      <div className="rsvp-name" style={{fontSize:15,color:"var(--gold-800)",flex:1,minWidth:0}}>
+                        ↳ {label} <span style={{fontSize:11,fontWeight:600,background:"var(--gold-100)",borderRadius:4,padding:"1px 5px"}}>guest</span>
+                        {sponsor&&<span style={{fontSize:11,color:"var(--text-muted)",marginLeft:5}}>via {sponsor.first_name} {sponsor.last_name}</span>}
+                      </div>
+                      <div className="rsvp-actions" style={{display:"flex",alignItems:"center",gap:4,...(editable?{}:{opacity:0.55})}}>
+                        <button className={`rsvp-btn yes${gs.attending==="Yes"?" active":""}`} disabled={!editable} onClick={()=>updateAttending(gs.signup_id,"Yes",gs.golfer_id,gs.attending)}>In</button>
+                        <button className={`rsvp-btn no${gs.attending==="No"?" active":""}`} disabled={!editable} onClick={()=>updateAttending(gs.signup_id,"No",gs.golfer_id,gs.attending)}>Out</button>
+                        <button
+                          aria-label={`Remove ${label} from this event`}
+                          disabled={!editable}
+                          onClick={()=>removeGuest(gs)}
+                          style={{display:"flex",alignItems:"center",justifyContent:"center",width:28,height:28,flexShrink:0,marginLeft:2,background:"none",border:"none",borderRadius:"50%",color:"var(--red-600)",cursor:editable?"pointer":"default",WebkitTapHighlightColor:"transparent"}}
+                        >
+                          <Trash2 size={15} strokeWidth={2.25}/>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           <hr className="divider"/>
           {/* Add Guest is inert for an unidentified visitor — a guest row needs a
