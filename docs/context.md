@@ -45,6 +45,33 @@ generate/move/swap rely on its diff-writes for persistence.
 
 ## Features In Progress
 
+- DONE 2026-12-20: Analytics > Overview **skins leader cards**. Two cards in the
+  hero grid under High Score / Earnings: SKINS LEADER (most skins won this
+  season) and SKINS AVG (highest skins per round). Math is a new
+  `computeSeasonSkins()` in `src/lib/skins.ts` — it calls the existing
+  `computeSkinWinners` per event rather than re-deriving a winner, so these can
+  never drift from the weekly skins card (the stated reason that file exists).
+  Three judgement calls, all asserted in `tests/skins.test.ts` (11 tests, run
+  `node --test tests/skins.test.ts`): (1) an event with ANY `Total Only` entry
+  is skipped WHOLE — same `skinsEligible` gate as the weekly card, since a hole
+  winner is unknowable there — contributing to neither numerator nor
+  denominator; (2) the average's denominator is rounds the golfer PAID INTO
+  skins, not rounds played (they couldn't win a skin in a pot they sat out);
+  (3) unscored rounds are skipped so an in-progress event can't bank a
+  guaranteed zero. Guests excluded like every other leader card. The avg card
+  has a min-rounds gate (`min(4, max(2, ceil(events/4)))`) or one 3-skin round
+  would top the season — `entries` is still computed for that gate even though
+  it is no longer displayed. Cards show icon / label / first name / figure only
+  (round-count subtitles and a runner-up chaser line were built, then removed
+  at user request 2026-12-20 — they matched the height of the High Score /
+  Earnings cards better without them). NOTE: one golfer often leads BOTH cards,
+  since volume and rate correlate; that is expected, not a bug.
+  SeasonOverview gained a `holeScores` prop (passed from AnalyticsTab).
+  Verified on production data: 2026 = 31 skins-eligible of 49 events, 190 skins
+  (6.1/event of a possible 18 — the rest tied), Joe Fischman 27 skins / 1.23 per
+  round; Playwright pass at 390px confirms both cards render those exact figures
+  with zero horizontal overflow. Build/tests clean.
+
 - DONE 2026-12-20: Admin > **Finances** (Charity + Funds). The admin "Charity"
   tab became "Finances" (subTab id `payouts` -> `finances`) wrapping two ink
   sub-views: CHARITY (the existing FinanceView, unchanged) and FUNDS (new

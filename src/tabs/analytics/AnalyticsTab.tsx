@@ -199,7 +199,7 @@ export function AnalyticsTab({golfers,courses,events,leaderboard,signups,holeSco
         };
         const renderAnalyticsTab=(id:string):React.ReactNode=>{
           switch(id){
-            case "overview":return <SeasonOverview seasonData={seasonData} seasonEvents={seasonEvents} season={selSeason} leaderboard={leaderboard} golfers={golfers} events={events} charityDonations={charityDonations}/>;
+            case "overview":return <SeasonOverview seasonData={seasonData} seasonEvents={seasonEvents} season={selSeason} leaderboard={leaderboard} golfers={golfers} events={events} holeScores={holeScores} charityDonations={charityDonations}/>;
             case "course":return <CourseChart courseAvgs={courseAvgs} holeScores={holeScores} events={events} courses={courses} leaderboard={leaderboard} golfers={golfers}/>;
             case "scatter":return <ScatterChart scatterData={scatterData} flightWinData={flightWinData}/>;
             case "champions":return <ChampionsView golfers={golfers} leaderboard={leaderboard} events={events}/>;

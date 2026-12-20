@@ -1,8 +1,9 @@
 import { useState as useStateOv, useRef, useEffect, useCallback } from "react";
-import { Trophy, Banknote, Star } from "lucide-react";
+import { Trophy, Banknote, Star, Flag, Crosshair } from "lucide-react";
 import { CountUp } from "../../components/common";
 import { formatDate } from "../../lib/formatters";
 import { dedupeLeaderboard } from "../../lib/seasonStats";
+import { computeSeasonSkins } from "../../lib/skins";
 import { ChartCanvas } from "./ChartCanvas";
 import { BEZEL_OUTER_SHADOW, BEZEL_PILL_SHADOW, bezelRimOverlay } from "../leaderboard/bezelStyles";
 import {
@@ -594,7 +595,7 @@ function SlotCounter({value, fontSize=42, color}:{value:number, fontSize?:number
   );
 }
 
-export function SeasonOverview({seasonData,seasonEvents,season,leaderboard,golfers,events,charityDonations}:any){
+export function SeasonOverview({seasonData,seasonEvents,season,leaderboard,golfers,events,holeScores,charityDonations}:any){
   const totalRounds=seasonData.reduce((s:number,d:any)=>s+d.rounds,0);
   const allPts=seasonData.flatMap((d:any)=>d.allPts);
   const highScoreEntry=allPts.length?Math.max(...allPts):0;
@@ -604,6 +605,53 @@ export function SeasonOverview({seasonData,seasonEvents,season,leaderboard,golfe
   const winData=[...seasonData].filter((d:any)=>d.wins>0).sort((a:any,b:any)=>b.wins-a.wins);
 
   const earningsLeader=seasonData.length?[...seasonData].sort((a:any,b:any)=>b.earned-a.earned)[0]:null;
+
+  // ── Skins leaders ────────────────────────────────────────────
+  // Total skins won and skins per round, derived through lib/skins
+  // (computeSeasonSkins) so these can never disagree with the weekly skins
+  // card. Events with any Total Only entry are skipped whole by that function
+  // -- a hole winner is unknowable there -- so `entries` below is "rounds that
+  // actually counted toward skins", which is the honest average denominator.
+  const skinsRows=(()=>{
+    const evIds=seasonEvents.map((e:any)=>e.event_id);
+    const rowsByEvent=new Map<number,any[]>();
+    dedupeLeaderboard(leaderboard.filter((r:any)=>evIds.includes(r.event_id)))
+      .forEach((r:any)=>{
+        if(!rowsByEvent.has(r.event_id))rowsByEvent.set(r.event_id,[]);
+        rowsByEvent.get(r.event_id)!.push(r);
+      });
+    // Bucket hole scores by summary_id once -- scanning the whole season's
+    // hole_scores per event is the O(events x holeScores) trap on a long season.
+    const hsBySummary=new Map<number,any[]>();
+    (holeScores||[]).forEach((h:any)=>{
+      if(!hsBySummary.has(h.summary_id))hsBySummary.set(h.summary_id,[]);
+      hsBySummary.get(h.summary_id)!.push(h);
+    });
+    const payload=[...rowsByEvent.values()].map(entries=>({
+      entries,
+      holeScores:entries.flatMap((e:any)=>hsBySummary.get(e.summary_id)||[]),
+    }));
+    return computeSeasonSkins(payload);
+  })();
+
+  // Guests are excluded from every other season leader card, so they are here
+  // too -- a sponsor's one-off guest should not hold a season title.
+  const skinsCandidates=Object.values(skinsRows)
+    .map((r:any)=>({...r,golfer:golfers.find((g:any)=>g.golfer_id===r.golferId)}))
+    .filter((r:any)=>r.golfer&&!r.golfer.is_guest);
+
+  const skinsLeader=skinsCandidates.filter((r:any)=>r.skins>0)
+    .sort((a:any,b:any)=>b.skins-a.skins||b.avg-a.avg)[0]||null;
+
+  // MINIMUM ROUNDS for the average: without it a single 3-skin round beats a
+  // whole season. Scaled to the season so an early-season overview still shows
+  // someone, capped at 4 (the leaderboard's own 15-round qualifier is far too
+  // steep for a per-round rate over ~25 events).
+  const skinsAvgMinRounds=Math.min(4,Math.max(2,Math.ceil(seasonEvents.length/4)));
+  // Note: one golfer frequently leads BOTH cards -- volume and rate correlate
+  // here -- so the pair showing the same name is expected, not a bug.
+  const skinsAvgLeader=skinsCandidates.filter((r:any)=>r.entries>=skinsAvgMinRounds&&r.avg>0)
+    .sort((a:any,b:any)=>b.avg-a.avg||b.skins-a.skins)[0]||null;
 
   // ── golfers/event stats ──────────────────────────────────────
   const eventsPlayed=seasonEvents.length;
@@ -901,6 +949,36 @@ export function SeasonOverview({seasonData,seasonEvents,season,leaderboard,golfe
           </div>
         )}
       </div>
+
+      {/* ── Skins leaders ───────────────────────────────────── */}
+      {(skinsLeader||skinsAvgLeader)&&(
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:16}}>
+          {skinsLeader&&(
+            <div style={{position:"relative",background:"linear-gradient(135deg,var(--green-800),var(--green-600))",borderRadius:"var(--radius-md)",padding:"14px 12px",textAlign:"center",color:"white",boxShadow:BEZEL_PILL_SHADOW}}>
+              <div style={bezelRimOverlay("var(--radius-md)","pill")}/>
+              <div style={{display:"flex",justifyContent:"center",marginBottom:2}}><Flag size={22} strokeWidth={2}/></div>
+              <div style={{fontSize:11,letterSpacing:"0.08em",textTransform:"uppercase",opacity:0.8,marginTop:2}}>Skins Leader</div>
+              <div style={{fontSize:16,fontWeight:700,marginTop:4}}>{skinsLeader.golfer.first_name}</div>
+              <div style={{fontSize:26,fontWeight:700,color:"var(--green-300)",lineHeight:1,fontVariantNumeric:"tabular-nums"}}>
+                {skinsLeader.skins}
+                <span style={{fontSize:13,fontWeight:500,opacity:0.7,marginLeft:4}}>skin{skinsLeader.skins===1?"":"s"}</span>
+              </div>
+            </div>
+          )}
+          {skinsAvgLeader&&(
+            <div style={{position:"relative",background:"linear-gradient(135deg,var(--earth-900),var(--earth-700))",borderRadius:"var(--radius-md)",padding:"14px 12px",textAlign:"center",color:"white",boxShadow:BEZEL_PILL_SHADOW}}>
+              <div style={bezelRimOverlay("var(--radius-md)","pill")}/>
+              <div style={{display:"flex",justifyContent:"center",marginBottom:2}}><Crosshair size={22} strokeWidth={2}/></div>
+              <div style={{fontSize:11,letterSpacing:"0.08em",textTransform:"uppercase",opacity:0.8,marginTop:2}}>Skins Avg</div>
+              <div style={{fontSize:16,fontWeight:700,marginTop:4}}>{skinsAvgLeader.golfer.first_name}</div>
+              <div style={{fontSize:26,fontWeight:700,color:"var(--gold-300)",lineHeight:1,fontVariantNumeric:"tabular-nums"}}>
+                {skinsAvgLeader.avg.toFixed(2)}
+                <span style={{fontSize:13,fontWeight:500,opacity:0.7,marginLeft:4}}>/rd</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ── Win Leader — full-width dark hero ──────────────── */}
       {winLeader&&winLeader.wins>0&&(

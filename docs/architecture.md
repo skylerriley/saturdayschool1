@@ -99,7 +99,9 @@ leaderboard subtree today.
   AB/CD → AC/BD → AD/BC rotation; skins carry across segments, forfeited after 18.
 
 ### AnalyticsTab (tabs/analytics/)
-- Season overview: avg points, best round, earnings
+- Season overview: avg points, best round, earnings, skins leader + skins/round
+  (both via `computeSeasonSkins` in `lib/skins.ts` — same rule as the weekly
+  skins card; needs the `holeScores` prop)
 - `ScatterChart` — handicap vs points scatter
 - `ScoringFingerprintRadar` — per-player performance radar (pure SVG, not Chart.js)
 - `ChampionsView` — historical event winners
