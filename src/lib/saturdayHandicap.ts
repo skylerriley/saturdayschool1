@@ -119,9 +119,16 @@ export function adjustedGross(round: RoundInput, indexInEffect: number | null): 
     caps = tee.holes.map((h, i) => h.par + 2 + strokes[i]);
   }
 
+  // Skip holes with no usable gross or no matching cap. A single null/undefined
+  // (a partially-entered round) or a grossByHole longer than tee.holes would
+  // otherwise make Math.min return NaN, which propagates silently through
+  // scoreDifferential -> index -> every downstream chart as an empty plot.
   let total = 0;
   for (let i = 0; i < grossByHole.length; i++) {
-    total += Math.min(grossByHole[i], caps[i]);
+    const g = Number(grossByHole[i]);
+    const cap = caps[i];
+    if (!Number.isFinite(g) || g <= 0 || !Number.isFinite(cap)) continue;
+    total += Math.min(g, cap);
   }
   return total;
 }

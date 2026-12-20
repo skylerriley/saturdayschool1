@@ -45,6 +45,40 @@ generate/move/swap rely on its diff-writes for persistence.
 
 ## Features In Progress
 
+- DONE 2026-12-20: Admin > **Finances** (Charity + Funds). The admin "Charity"
+  tab became "Finances" (subTab id `payouts` -> `finances`) wrapping two ink
+  sub-views: CHARITY (the existing FinanceView, unchanged) and FUNDS (new
+  `src/tabs/admin/FundsView.tsx`). Funds is the league OPERATING ledger —
+  carryover, dues, misc income, expenses, year-end payouts — with a balance
+  hero, per-season breakdown, dues status (paid list + outstanding names), an
+  editable/deletable ledger, and a "Roll <prev> balance forward" button that
+  computes the prior season's close with the SAME function the view displays.
+  CHARITY AND FUNDS ARE SEPARATE POTS and no total crosses between them; weekly
+  $20/$10 pots are excluded (same-day payout, not funds on hand).
+  DUES ARE NOW PER SEASON. `golfers.season_fee_paid` was a year-less boolean —
+  marking next year erased this year and no past season could be audited. New
+  `season_dues` table (unique golfer_id+season); the Roster page gained a dues
+  season picker at the top that governs every `$` toggle, and it offers NEXT
+  year because members routinely pay the coming season in Nov/Dec. The old
+  column is deprecated in place (not dropped) as backfill provenance; nothing
+  reads it. Dues can no longer be set on the add-golfer form — a new golfer has
+  a temp id until its insert resolves, so the toggle is gated until saved.
+  Math extracted to `src/lib/finances.ts` (single source for the balance
+  formula) + `tests/finances.test.ts` (11 tests: per-season isolation, the
+  balance formula, amounts-stored-positive/sign-from-kind, roll-forward
+  agreement, charity-never-enters-the-balance, forward-season offering).
+  Run: `node --test tests/finances.test.ts`.
+  Verified: typecheck/lint/build clean, 11/11 tests, and a Playwright pass on a
+  390px viewport with all Supabase writes blocked — Finances tab renders, both
+  ink views switch, zero horizontal overflow, the dues toggle flips and fires
+  exactly ONE `POST season_dues?on_conflict=golfer_id,season`. That last point
+  needed a fix: StrictMode double-invokes updaters, so the write is coalesced by
+  golfer+season in a pending-map (deferring with setTimeout alone was not
+  enough — each invocation scheduled its own).
+  **OPERATOR STEP OWED: apply `supabase/migrations/20261220_finances.sql`.**
+  Until then both tables 404; the reads are `.catch(()=>[])` so the app boots
+  fine and simply shows an empty ledger, but no dues or ledger write persists.
+
 - IN PROGRESS 2026-07-13: Event Highlights + Auto Recap (admin-gated, flag
   `HIGHLIGHTS_AUDIENCE` in src/tabs/leaderboard/highlights/highlightsShared.ts).
   Story rail on the completed-event detail overlay (between skins card and

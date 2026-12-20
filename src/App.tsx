@@ -1252,6 +1252,41 @@ const CSS = `
   .charity-amount{font-family:'DM Serif Display',serif;font-size:52px;font-weight:400;color:var(--gold-400);line-height:1;}
   .charity-label{font-size:13px;letter-spacing:0.1em;text-transform:uppercase;color:var(--green-300);margin-top:7px;font-weight:600;}
 
+  /* ── Admin > Finances > Funds ─────────────────────────────
+     The league OPERATING ledger (dues/carryover/expenses/payouts). Visually
+     distinct from .charity-hero's green+gold on purpose: the two are separate
+     pots of money and must never read as one running total. Funds uses the
+     earth//neutral surface tones, charity keeps the gold. */
+  .funds-hero{background:var(--earth-900);border-radius:var(--radius-lg);padding:24px 20px;text-align:center;margin-bottom:14px;}
+  .funds-hero-amount{font-family:'DM Serif Display',serif;font-size:48px;font-weight:400;color:var(--green-300);line-height:1;}
+  .funds-hero-amount.neg{color:var(--red-400);}
+  .funds-hero-label{font-size:12px;letter-spacing:0.1em;text-transform:uppercase;color:var(--earth-200);font-weight:600;margin-bottom:8px;}
+  .funds-hero-sub{font-size:12px;color:var(--earth-400);margin-top:8px;font-weight:500;}
+  /* .info-key is flex-shrink:0 globally; ledger notes are variable-length and
+     must ellipsise instead of pushing the amount off the row. */
+  .funds-ledger-row .info-key{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-primary);}
+  .funds-total-row{border-top:1px solid var(--border-md);margin-top:4px;padding-top:11px;}
+  .funds-total-row .info-key{font-weight:700;color:var(--text-primary);}
+  .funds-total-row .info-val{font-size:17px;}
+  .funds-hint{font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.45;}
+  .funds-empty{font-size:13px;color:var(--text-muted);margin-bottom:10px;}
+  .funds-kind-row{display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap;}
+  .funds-kind-row .btn{flex:1 1 auto;min-width:72px;}
+  .funds-kind-chip{font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;padding:2px 6px;border-radius:4px;white-space:nowrap;}
+  .funds-kind-chip.k-carryover{color:var(--earth-700);background:var(--earth-100);}
+  .funds-kind-chip.k-income{color:var(--green-700);background:var(--green-50);}
+  .funds-kind-chip.k-expense{color:var(--red-800);background:var(--red-100);}
+  .funds-kind-chip.k-payout{color:var(--gold-800);background:var(--gold-50);}
+  .money.neg{color:var(--red-600);}
+  .funds-unpaid{display:flex;flex-direction:column;gap:3px;padding:10px 12px;background:var(--gold-50);border:1px solid var(--gold-100);border-radius:var(--radius-md);margin-bottom:10px;}
+  .funds-unpaid-label{font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:var(--gold-800);}
+  .funds-unpaid-names{font-size:13px;color:var(--earth-700);line-height:1.45;}
+
+  /* Roster dues-season bar: the $ toggles below it write to THIS season. */
+  .roster-dues-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-md);margin-bottom:16px;}
+  .roster-dues-label{font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--text-secondary);}
+  .roster-dues-count{font-size:13px;color:var(--text-muted);margin-top:2px;}
+
   .hcp-table{width:100%;border-collapse:collapse;font-size:14px;}
   .hcp-table th{background:var(--green-900);color:var(--gold-300);font-size:12px;font-weight:700;padding:9px 6px;text-align:center;white-space:nowrap;}
   .hcp-table th:first-child{text-align:left;padding-left:12px;}
@@ -2039,6 +2074,10 @@ export default function App(){
   const [leaderboard,setLeaderboard]=useState<any[]>([]);
   const [holeScores,setHoleScores]=useState<any[]>([]);
   const [charityDonations,setCharityDonations]=useState<any[]>([]);
+  // Finances (Admin > Finances > Funds). Operating money only — kept strictly
+  // separate from charityDonations, which is the Tzedakah pot.
+  const [seasonDues,setSeasonDues]=useState<any[]>([]);
+  const [leagueFunds,setLeagueFunds]=useState<any[]>([]);
   const [loading,setLoading]=useState(true);
   const [splashDone,setSplashDone]=useState(false);
   // Reduced motion: the splash animation is disabled in CSS, so don't hold
@@ -2588,7 +2627,7 @@ export default function App(){
     const load=async()=>{
       try{
         setLoading(true);
-        const [g,c,ev,su,lb,hs,cd]=await Promise.all([
+        const [g,c,ev,su,lb,hs,cd,sd,lf]=await Promise.all([
           supabase.from("golfers").select(),
           supabase.from("courses").select(),
           supabase.from("events").select(),
@@ -2596,6 +2635,13 @@ export default function App(){
           supabase.from("event_leaderboard").select(),
           supabase.from("hole_scores").select(),
           supabase.from("charity_donations").select(),
+          // Finance tables are admin-only reads but tiny (one row per golfer per
+          // season / a handful of ledger rows), so they ride the initial load
+          // rather than adding an admin-entry fetch. If the migration has not
+          // been applied yet these reject — tolerated below so the whole app
+          // does not fail to boot on a missing table.
+          supabase.from("season_dues").select().catch(()=>[]),
+          supabase.from("league_funds").select().catch(()=>[]),
         ]);
         // Map DB column names -> app field names
         setGolfers(g.map((r:any)=>({...r,golfer_id:r.golfer_id})));
@@ -2605,6 +2651,8 @@ export default function App(){
         setLeaderboard(lb.map((r:any)=>({...r,summary_id:r.summary_id})));
         setHoleScores(hs);
         setCharityDonations(cd);
+        setSeasonDues(sd);
+        setLeagueFunds(lf);
         setDbError(null);
       }catch(e:any){
         setDbError(e.message||"Failed to connect to database");
@@ -2653,14 +2701,18 @@ export default function App(){
   // when the user explicitly pulls down to refresh the whole tab.
   const refreshAllData=useCallback(async()=>{
     try{
-      const [g,c,cd]=await Promise.all([
+      const [g,c,cd,sd,lf]=await Promise.all([
         supabase.from("golfers").select(),
         supabase.from("courses").select(),
         supabase.from("charity_donations").select(),
+        supabase.from("season_dues").select().catch(()=>[]),
+        supabase.from("league_funds").select().catch(()=>[]),
       ]);
       setGolfers(g.map((r:any)=>({...r,golfer_id:r.golfer_id})));
       setCourses(c.map((r:any)=>({...r,course_id:r.course_id})));
       setCharityDonations(cd);
+      setSeasonDues(sd);
+      setLeagueFunds(lf);
       await refreshLiveData();
       const eid=oddsRef.current.eventId;
       if(eid)fetchEventOdds(eid);
@@ -2943,6 +2995,41 @@ export default function App(){
     catch(e:any){showError(`Donation update failed: ${e.message}`);}
   },[showError]);
 
+  // ── Finances ────────────────────────────────────────────────
+  // Dues are upserted on (golfer_id, season) rather than insert-then-PATCH:
+  // the roster toggle is the only writer and a season row may or may not exist
+  // yet, so one idempotent call covers both cases. It also means a double-tap
+  // can't create two rows for the same golfer-season, and the write survives
+  // offline via the outbox's UPSERT path.
+  const dbUpsertSeasonDues=useCallback(async(row:any)=>{
+    const {id:_id,...rest}=row;
+    try{await supabase.from("season_dues").upsert(rest,"golfer_id,season");}
+    catch(e:any){showError(`Dues save failed: ${e.message}`);}
+  },[showError]);
+
+  const dbInsertFundEntry=useCallback(async(entry:any)=>{
+    const {id,...rest}=entry;
+    try{
+      const [inserted]=await supabase.from("league_funds").insert(rest);
+      setLeagueFunds(p=>p.map(e=>e.id===id?{...e,id:inserted.id}:e));
+    }catch(e:any){
+      setLeagueFunds(p=>p.filter(e=>e.id!==id));
+      showError(`Ledger save failed: ${e.message}`);
+    }
+  },[showError]);
+
+  const dbUpdateFundEntry=useCallback(async(entry:any)=>{
+    const {id,...rest}=entry;
+    try{await supabase.from("league_funds").update(rest,{id});}
+    catch(e:any){showError(`Ledger update failed: ${e.message}`);}
+  },[showError]);
+
+  const dbDeleteFundEntry=useCallback(async(id:number)=>{
+    try{await supabase.from("league_funds").delete({id});}
+    catch(e:any){showError(`Ledger delete failed: ${e.message}`);}
+  },[showError]);
+
+
   // -- wrapped setters that also write to DB ------------------
   // These are passed to child components exactly like the old setState functions
   // but they also trigger a DB sync.
@@ -3174,6 +3261,59 @@ export default function App(){
       return next;
     });
   },[dbUpsertCharity,dbUpdateCharity,guardInsert]);
+
+  // Dues rows are identified by (golfer_id, season), not by id — a row the
+  // admin has just created locally has no DB id yet, and the upsert resolves
+  // the conflict server-side. Diffing on that composite key (rather than id)
+  // is what lets the same code path handle "first time marked" and "toggled
+  // back off" without an insert/update branch.
+  //
+  // StrictMode double-invokes updaters in dev, so the diff below runs twice per
+  // toggle and would issue two identical upserts. Deferring with setTimeout is
+  // NOT enough (each invocation schedules its own), so the pending write is
+  // keyed by golfer+season and coalesced — the same approach guardInsert takes
+  // for inserts. Idempotent either way; this keeps the request count honest.
+  const pendingDuesWrites=useRef<Map<string,any>>(new Map());
+  const setSeasonDuesDB=useCallback((updater:any)=>{
+    setSeasonDues(prev=>{
+      const next=typeof updater==="function"?updater(prev):updater;
+      const keyOf=(r:any)=>`${r.golfer_id}:${r.season}`;
+      const prevByKey=new Map(prev.map((r:any)=>[keyOf(r),r]));
+      next.forEach((n:any)=>{
+        const old=prevByKey.get(keyOf(n));
+        if(old&&JSON.stringify(old)===JSON.stringify(n))return;
+        const key=keyOf(n);
+        const alreadyQueued=pendingDuesWrites.current.has(key);
+        pendingDuesWrites.current.set(key,n); // newest intent wins
+        if(alreadyQueued)return;
+        setTimeout(()=>{
+          const row=pendingDuesWrites.current.get(key);
+          pendingDuesWrites.current.delete(key);
+          if(row)dbUpsertSeasonDues(row);
+        },0);
+      });
+      return next;
+    });
+  },[dbUpsertSeasonDues]);
+
+  const setLeagueFundsDB=useCallback((updater:any)=>{
+    setLeagueFunds(prev=>{
+      const next=typeof updater==="function"?updater(prev):updater;
+      const added=next.filter((n:any)=>!prev.find((o:any)=>o.id===n.id));
+      added.forEach((e:any)=>guardInsert(`fund:${e.id}`,()=>dbInsertFundEntry(e)));
+      const changed=next.filter((n:any)=>{
+        const old=prev.find((o:any)=>o.id===n.id);
+        return old&&JSON.stringify(old)!==JSON.stringify(n);
+      });
+      changed.forEach((e:any)=>{
+        if(e.id>1e12)return; // temp id: insert still in flight, no row to PATCH
+        setTimeout(()=>dbUpdateFundEntry(e),0);
+      });
+      const removed=prev.filter((o:any)=>!next.find((n:any)=>n.id===o.id));
+      removed.forEach((e:any)=>{ if(e.id&&e.id<1e12) dbDeleteFundEntry(e.id); });
+      return next;
+    });
+  },[dbInsertFundEntry,dbUpdateFundEntry,dbDeleteFundEntry,guardInsert]);
 
   // ── Preview Mode: merged views + write interception ─────────
   // When (adminMode && previewMode) the fixtures + any live preview edits are
@@ -3532,7 +3672,7 @@ export default function App(){
           {activeTab==="leaderboard"&&<LeaderboardTab golfers={golfers} courses={courses} events={eventsView} leaderboard={leaderboardView} holeScores={holeScoresView} signups={signupsView} adminMode={adminMode} memberGolferId={memberGolferId} eventImages={eventImages} setEventImages={setEventImages} holeImages={holeImages} setHoleImages={setHoleImages} showSuccess={showSuccess} eventOdds={eventOdds} oddsLoading={oddsLoading} oddsLastUpdated={oddsLastUpdated} onTriggerOdds={triggerOdds} refreshLiveData={refreshLiveData} initialSubTab={initialSubTab} restoreSubTab={lbRestoreSubTab} onSubTabChange={(id:string)=>setLbRestoreSubTab(id)} initialFeedOpen={initialFeedOpen} initialOpenEventId={lbOpenEventId} onOpenEventConsumed={()=>setLbOpenEventId(0)} initialScrollToMe={lbScrollToMe} onScrollToMeConsumed={()=>setLbScrollToMe(false)} initialScrollToGroup={lbScrollToGroup} onScrollToGroupConsumed={()=>setLbScrollToGroup(false)} onNavigateToAnalyticsGolfer={(golferId:string,backLabel:string,fromSubTab:string)=>{setAnalyticsInitialGolfer(golferId);setAnalyticsBackLabel(backLabel);setAnalyticsBackTarget("leaderboard");setLbRestoreSubTab(fromSubTab);setActiveTab("analytics");scrollToTop(0);}}/>}
           {activeTab==="rsvp"&&<RSVPTab golfers={golfers} courses={courses} events={eventsView} setEvents={setEventsPV} signups={signupsView} setSignups={setSignupsPV} showSuccess={showSuccess} showError={showError} adminMode={adminMode} memberGolferId={memberGolferId} scrollToTop={scrollToTop} dbUpsertGolfer={dbUpsertGolfer} setGolfers={setGolfersDB} initialSubTab={initialSubTab} needsIdentify={needsIdentity} canPromptIdentify={canPromptIdentity} onRequestIdentify={()=>setRsvpIdentifyPrompt(true)}/>}
           {activeTab==="score"&&<ScoreEntryTab golfers={golfers} courses={courses} events={eventsView} signups={signupsView} setSignups={setSignupsPV} leaderboard={leaderboardView} setLeaderboard={setLeaderboardPV} setLeaderboardLocal={setLeaderboardLocalPV} holeScores={holeScoresView} setHoleScores={setHoleScoresPV} setEvents={setEventsPV} dbUpsertHoleScore={dbUpsertHoleScorePV} dbDeleteHoleScore={dbDeleteHoleScorePV} scoreMode={scoreMode} setScoreMode={setScoreMode} scoreEventId={scoreEventId} setScoreEventId={setScoreEventId} scorers={scorers} setScorers={setScorers} showSuccess={showSuccess} showScoreMsg={showScoreMsg} scoreMsg={scoreMsg} memberGolferId={memberGolferId}/>}
-          {activeTab==="admin"&&adminMode&&<AdminTab golfers={golfers} setGolfers={setGolfersDB} courses={courses} setCourses={setCoursesDB} events={events} setEvents={setEventsDB} signups={signups} setSignups={setSignupsDB} leaderboard={leaderboard} setLeaderboard={setLeaderboardDB} holeScores={holeScores} setHoleScores={setHoleScoresDB} dbUpsertLeaderboard={dbUpsertLeaderboard} dbUpsertHoleScore={dbUpsertHoleScore} charityDonations={charityDonations} setCharityDonations={setCharityDB} holeImages={holeImages} setHoleImages={setHoleImages} showSuccess={showSuccess} scrollToTop={scrollToTop}/>}
+          {activeTab==="admin"&&adminMode&&<AdminTab golfers={golfers} setGolfers={setGolfersDB} courses={courses} setCourses={setCoursesDB} events={events} setEvents={setEventsDB} signups={signups} setSignups={setSignupsDB} leaderboard={leaderboard} setLeaderboard={setLeaderboardDB} holeScores={holeScores} setHoleScores={setHoleScoresDB} dbUpsertLeaderboard={dbUpsertLeaderboard} dbUpsertHoleScore={dbUpsertHoleScore} charityDonations={charityDonations} setCharityDonations={setCharityDB} seasonDues={seasonDues} setSeasonDues={setSeasonDuesDB} leagueFunds={leagueFunds} setLeagueFunds={setLeagueFundsDB} holeImages={holeImages} setHoleImages={setHoleImages} showSuccess={showSuccess} scrollToTop={scrollToTop}/>}
           {activeTab==="analytics"&&<AnalyticsTab golfers={golfers} courses={courses} events={events} leaderboard={leaderboard} signups={signups} holeScores={holeScores} memberGolferId={memberGolferId} eventOdds={eventOdds} oddsLoading={oddsLoading} oddsLastUpdated={oddsLastUpdated} onTriggerOdds={triggerOdds} supabase={supabase} refreshLiveData={refreshLiveData} initialGolfer={analyticsInitialGolfer} onInitialGolferConsumed={()=>setAnalyticsInitialGolfer("")} initialH2H={analyticsInitialH2H} onInitialH2HConsumed={()=>setAnalyticsInitialH2H(null)} onBack={analyticsBackLabel?()=>{setAnalyticsBackLabel("");setActiveTab(analyticsBackTarget);setAnalyticsBackTarget("leaderboard");scrollToTop(0);}:undefined} backLabel={analyticsBackLabel} charityDonations={charityDonations}/>}
           {activeTab==="settings"&&<SettingsTab golfers={golfers} memberGolferId={memberGolferId} onChangeMember={chooseMember} events={events} leaderboard={leaderboard} holeScores={holeScores} signups={signups} adminMode={adminMode} previewMode={previewMode} onTogglePreview={setPreviewMode} onNavigateSeason={()=>goLeaderboardSub("season")} onNavigateTop15={()=>goLeaderboardSub("top15")} onNavigateLastRound={goLastRound} onNavigateRsvp={goRsvpFromProfile} onNavigateGroup={goUpcomingGroup} onNavigateH2H={goH2H} onNavigateAnalytics={goMoreStats}/>}
           </div>

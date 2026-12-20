@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
-import { SubTabPanel, FinanceView } from "../../components/common";
+import { SubTabPanel } from "../../components/common";
+import { FinancesManager } from "./FinancesManager";
 import { EventsManager } from "./EventsManager";
 import { HandicapsManager } from "./HandicapsManager";
 import { ScoreCorrection } from "./ScoreCorrection";
@@ -83,7 +84,7 @@ function AiRecapBackfill({ events, showSuccess }: any) {
   );
 }
 
-export function AdminTab({ golfers, setGolfers, courses, setCourses, events, setEvents, signups, setSignups, leaderboard, setLeaderboard, holeScores, setHoleScores, dbUpsertLeaderboard, dbUpsertHoleScore, charityDonations, setCharityDonations, holeImages, setHoleImages, showSuccess, scrollToTop }: any) {
+export function AdminTab({ golfers, setGolfers, courses, setCourses, events, setEvents, signups, setSignups, leaderboard, setLeaderboard, holeScores, setHoleScores, dbUpsertLeaderboard, dbUpsertHoleScore, charityDonations, setCharityDonations, seasonDues, setSeasonDues, leagueFunds, setLeagueFunds, holeImages, setHoleImages, showSuccess, scrollToTop }: any) {
   const [subTab, setSubTab] = useState("events");
   const pillSentinelRef = useRef<HTMLDivElement|null>(null);
   const pillRowRef = useRef<HTMLDivElement|null>(null);
@@ -97,7 +98,7 @@ export function AdminTab({ golfers, setGolfers, courses, setCourses, events, set
     return()=>obs.disconnect();
   },[]);
   const ADMIN_TABS = [
-    { id: "events" }, { id: "hcp" }, { id: "scores" }, { id: "payouts" }, { id: "courses" }, { id: "roster" }, { id: "message" },
+    { id: "events" }, { id: "hcp" }, { id: "scores" }, { id: "finances" }, { id: "courses" }, { id: "roster" }, { id: "message" },
   ];
   return (
     <div className="admin-styled">
@@ -109,7 +110,7 @@ export function AdminTab({ golfers, setGolfers, courses, setCourses, events, set
           { id: "events", label: "Events" },
           { id: "hcp", label: "Handicaps" },
           { id: "scores", label: "Scores" },
-          { id: "payouts", label: "Charity" },
+          { id: "finances", label: "Finances" },
           { id: "courses", label: "Courses" },
           { id: "roster", label: "Roster" },
           { id: "message", label: "Message" },
@@ -126,9 +127,25 @@ export function AdminTab({ golfers, setGolfers, courses, setCourses, events, set
         )}
         {subTab === "hcp" && <HandicapsManager golfers={golfers} setGolfers={setGolfers} courses={courses} showSuccess={showSuccess} />}
         {subTab === "scores" && <ScoreCorrection golfers={golfers} courses={courses} events={events} leaderboard={leaderboard} setLeaderboard={setLeaderboard} holeScores={holeScores} setHoleScores={setHoleScores} dbUpsertLeaderboard={dbUpsertLeaderboard} dbUpsertHoleScore={dbUpsertHoleScore} showSuccess={showSuccess} />}
-        {subTab === "payouts" && <FinanceView golfers={golfers} leaderboard={leaderboard} events={[...events].filter((e: any) => e.status === "Completed").sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime())} charityDonations={charityDonations} setCharityDonations={setCharityDonations} showSuccess={showSuccess} />}
+        {subTab === "finances" && (
+          <FinancesManager
+            golfers={golfers}
+            leaderboard={leaderboard}
+            events={events}
+            // Charity's event breakdown only lists completed events, newest
+            // first; Funds needs the full list to derive its season options.
+            charityEvents={[...events].filter((e: any) => e.status === "Completed").sort((a: any, b: any) => new Date(b.date).getTime() - new Date(a.date).getTime())}
+            charityDonations={charityDonations}
+            setCharityDonations={setCharityDonations}
+            seasonDues={seasonDues}
+            setSeasonDues={setSeasonDues}
+            leagueFunds={leagueFunds}
+            setLeagueFunds={setLeagueFunds}
+            showSuccess={showSuccess}
+          />
+        )}
         {subTab === "courses" && <CourseManager courses={courses} setCourses={setCourses} holeImages={holeImages} setHoleImages={setHoleImages} showSuccess={showSuccess} />}
-        {subTab === "roster" && <GolferRoster golfers={golfers} setGolfers={setGolfers} showSuccess={showSuccess} />}
+        {subTab === "roster" && <GolferRoster golfers={golfers} setGolfers={setGolfers} seasonDues={seasonDues} setSeasonDues={setSeasonDues} events={events} showSuccess={showSuccess} />}
         {subTab === "message" && <MessageBlast golfers={golfers} showSuccess={showSuccess} />}
       </SubTabPanel>
     </div>

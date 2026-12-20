@@ -246,6 +246,8 @@ export const supabase = (() => {
       event_signups: "signup_id",
       hole_scores: "score_id",
       charity_donations: "id",
+      season_dues: "id",
+      league_funds: "id",
       event_images: "id",
       event_odds: "id",
       player_stats_cache: "golfer_id",

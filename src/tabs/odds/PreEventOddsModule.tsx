@@ -144,6 +144,10 @@ function GroupsView({ signups, golfers, event, ranked }: any) {
 // ── Matchups view ─────────────────────────────────────────────────────────────
 function MatchupsView({ ranked, golfers, leaderboard, events, signups, courseName }: any) {
   const [openGid, setOpenGid] = useState<number | null>(null);
+  // We compute H2H odds lazily when a row opens, cache in a ref-like way via state.
+  // NOTE: every hook must sit ABOVE the <2 early return — the field grows past 2
+  // as RSVPs come in, and a changing hook count between renders crashes React.
+  const [h2hCache, setH2hCache] = useState<Record<number, Record<number, string>>>({});
 
   if (ranked.length < 2) return (
     <div style={{ color: "rgba(255,255,255,0.5)", fontSize: 14, padding: "16px 0", textAlign: "center" }}>
@@ -173,9 +177,6 @@ function MatchupsView({ ranked, golfers, leaderboard, events, signups, courseNam
     });
     return result;
   };
-
-  // We compute H2H odds lazily when a row opens, cache in a ref-like way via state
-  const [h2hCache, setH2hCache] = useState<Record<number, Record<number, string>>>({});
 
   const handleOpen = (gid: number) => {
     if (openGid === gid) { setOpenGid(null); return; }
@@ -397,12 +398,15 @@ export function PreEventOddsModule({ golfers, leaderboard, events, signups, cour
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allProfiles, eventOdds, hasBackend]);
 
-  if (allProfiles.length < 2) return null;
-
   const pairingsSet = event?.status === "Pairings Set";
   const hasGroups = pairingsSet && signups.some((s: any) => s.event_id === event?.event_id && s.attending === "Yes" && s.assigned_tee_time != null);
 
   // ── Slide transition + skeleton ──────────────────────────────────────────────
+  // NOTE: these hooks must stay ABOVE the `allProfiles.length < 2` early return
+  // below. The field crosses that threshold during the normal RSVP window (an
+  // event sits at 0-1 confirmed players early in the week), and a render that
+  // changes the hook count throws "Rendered more hooks than during the previous
+  // render" — which white-screened the whole Odds tab.
   const tabOrder = ["field", ...(hasGroups ? ["groups"] : []), "matchups"];
   const prevViewRef = useRef(oddsView);
   const [displayView, setDisplayView] = useState(oddsView);
@@ -438,6 +442,9 @@ export function PreEventOddsModule({ golfers, leaderboard, events, signups, cour
   }, [oddsView]);
 
   useEffect(() => () => { if (timerRef.current != null) clearTimeout(timerRef.current); }, []);
+
+  // Safe here: all hooks above have run unconditionally.
+  if (allProfiles.length < 2) return null;
 
   const slideIn = phase === "sliding" ? {
     animation: `odds-slide-${slideDir} 0.30s cubic-bezier(0.22,1,0.36,1) both`,

@@ -38,6 +38,16 @@ No Context API, no Redux. Tabs receive data + setter callbacks as props.
 | `leaderboard` | event_id, golfer_id, points, gross, net | Computed results |
 | `courses` | id, name, slope, rating, par, holes[] | Course database |
 | `event_odds` | event_id, golfer_id, win_pct, top3_pct | Pre-computed odds |
+| `season_dues` | golfer_id, season, paid, amount_paid, date_paid | Per-season league dues (unique on golfer_id+season) |
+| `league_funds` | season, kind, amount, note, golfer_id, date | Operating ledger: carryover/income/expense/payout |
+
+**Two separate pots of money.** `charity_donations` + `event_leaderboard.charity_paid`
+are the Tzedakah pot; `season_dues` + `league_funds` are league operating money.
+No figure from one may ever be summed with the other. Weekly $20 buy-ins / $10
+skins are in neither — that money pays out to the same week's winners same-day.
+
+`season_dues` replaced `golfers.season_fee_paid` (a year-less boolean, now
+deprecated in place as backfill provenance — the app no longer reads it).
 
 Freshness: polling only (see Data Flow above) — no `postgres_changes` subscriptions exist.
 
@@ -107,7 +117,13 @@ leaderboard subtree today.
 - `HandicapManager` — update golfer handicap indices
 - `ScoreCorrection` — retroactively fix scores
 - `MessageBlast` — Web Push to all subscribed golfers
-- `GolferRoster` — add/remove players
+- `GolferRoster` — add/remove players; dues season picker drives the per-row
+  `$` toggle, which upserts `season_dues` for the selected year (offers next
+  year too, since members pay the coming season in Nov/Dec)
+- `FinancesManager` — Charity | Funds, split by `InkViewNav` (same pattern as
+  Events and Courses). Charity = existing `FinanceView`; Funds = `FundsView`
+  (balance hero, breakdown, dues status, ledger, roll-forward). Math is in
+  `lib/finances.ts`, covered by `tests/finances.test.ts`
 
 ---
 
