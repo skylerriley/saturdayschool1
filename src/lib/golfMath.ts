@@ -340,6 +340,99 @@ export function runPairingEngine(
   return result;
 }
 
+// --- ROSTER / SIGN-UP RECONCILIATION -------------------------------------
+//
+// The sign-up page renders from event_signups rows, not from the roster, and
+// those rows are snapshotted ONCE per event by EventCreator from whoever was
+// status "Active" at creation time. So activating a golfer AFTER an event
+// exists never gives them a row, and they are invisible on (and cannot RSVP
+// to) that event even though they show up everywhere else in the app. The
+// mirror case is a golfer deactivated after creation, who keeps their rows.
+//
+// This happens almost exclusively in January, when a new member joins: if the
+// admin activates them BEFORE building the season's calendar the snapshot
+// already covers them and nothing is wrong; it only breaks in the reverse
+// order. Hence a reconcile rather than a fix at the activate button — it
+// repairs both orders, and any past January that already drifted.
+//
+// FUTURE EVENTS ONLY. A past event's field is a historical record: an absent
+// row there means they genuinely weren't in the field, and adding one would
+// invent a participant. Today counts as future (the round may not have been
+// played yet).
+export function reconcileSignupsForEvent_isFuture(eventDate: string, today: string): boolean {
+  // Both are "YYYY-MM-DD" in local time, so a lexical compare is a date
+  // compare — and avoids Date parsing "YYYY-MM-DD" as UTC midnight, which
+  // shifts the day backwards in every timezone west of Greenwich.
+  return !!eventDate && eventDate >= today;
+}
+
+// Diffs the Active roster against the signup rows of upcoming events and
+// returns the rows to add and the signup_ids to remove. PURE — the caller
+// performs the writes.
+//
+// Deletes are deliberately limited to "Unconfirmed": a deactivated golfer who
+// already answered Yes or No made a real statement about a real event, and
+// discarding it is both destructive and unrecoverable. Those rows are left for
+// the admin to handle by hand.
+export function reconcileSignups(
+  golfers: any[],
+  events: any[],
+  signups: any[],
+  today: string,
+): { add: any[]; removeIds: number[] } {
+  const activeIds = new Set(
+    (golfers || []).filter((g: any) => !g.is_guest && g.status === "Active").map((g: any) => g.golfer_id),
+  );
+  // A golfer must be a known non-guest to be removable; an unknown golfer_id is
+  // left alone rather than treated as deactivated.
+  const knownMemberIds = new Set(
+    (golfers || []).filter((g: any) => !g.is_guest).map((g: any) => g.golfer_id),
+  );
+
+  const add: any[] = [];
+  const removeIds: number[] = [];
+
+  for (const ev of events || []) {
+    // Preview-mode fixtures (negative ids) and events still mid-insert (temp
+    // ids > 1e12) have nothing persistable to reconcile.
+    if (!(ev.event_id > 0) || ev.event_id > 1e12) continue;
+    if (ev.status === "Completed") continue;
+    if (!reconcileSignupsForEvent_isFuture(ev.date, today)) continue;
+
+    const rows = (signups || []).filter((s: any) => s.event_id === ev.event_id);
+    const present = new Set(rows.filter((s: any) => !s.is_guest_entry).map((s: any) => s.golfer_id));
+
+    for (const gid of activeIds) {
+      if (!present.has(gid)) {
+        add.push({
+          event_id: ev.event_id,
+          golfer_id: gid,
+          attending: "Unconfirmed",
+          assigned_tee_time: null,
+          tee_box_course_id: null,
+          playing_handicap: null,
+          is_guest_entry: false,
+          sponsor_golfer_id: null,
+        });
+      }
+    }
+
+    for (const s of rows) {
+      if (s.is_guest_entry) continue;
+      if (!(s.signup_id > 0) || s.signup_id > 1e12) continue;
+      if (activeIds.has(s.golfer_id)) continue;
+      if (!knownMemberIds.has(s.golfer_id)) continue;
+      if (s.attending !== "Unconfirmed") continue;
+      // Never pull someone already slotted into a group — that's a pairing
+      // change, not a roster cleanup.
+      if (s.assigned_tee_time || s.in_waiting_room) continue;
+      removeIds.push(s.signup_id);
+    }
+  }
+
+  return { add, removeIds };
+}
+
 // Assigns a late-add to the LATEST tee time with an open slot (max 4 per
 // group), keeping early groups intact and filling from the back for pace of
 // play. Returns null when every group is full → waiting room.

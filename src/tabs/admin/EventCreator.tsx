@@ -1,7 +1,8 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { scrollMainTop, scrollMainToEl, formatDate, uniqueCourseNames } from "../../lib/formatters";
 import { GlassPicker } from "../../components/common";
-import { SUPABASE_URL, SUPABASE_KEY } from "../../lib/supabaseClient";
+import { SUPABASE_URL, SUPABASE_KEY, supabase, reportWriteError } from "../../lib/supabaseClient";
+import { reconcileSignups } from "../../lib/golfMath";
 
 // Admins can regenerate the AI recap once per event, within 24h of the round
 // date — for cases where players were added/removed after the round was
@@ -34,6 +35,67 @@ export function EventCreator({ courses, events, setEvents, signups, setSignups, 
   const resetForm = () => { setDate(""); setCourseName(""); setTeeTimes("08:00\n08:10\n08:20\n08:30"); setSeason(new Date().getFullYear()); setEditId(null); };
 
   const editingEvent = editId === null ? null : events.find((e: any) => e.event_id === editId);
+
+  // SELF-HEAL: the sign-up page renders from event_signups rows, which are
+  // snapshotted once at event creation from the then-Active roster — so a
+  // golfer activated AFTER the season's events were built has no row and is
+  // invisible on the sign-up page (and a deactivated one lingers). Opening
+  // this page reconciles the Active roster against every upcoming event.
+  // See reconcileSignups() in lib/golfMath.ts for the rules (future events
+  // only; deletes limited to Unconfirmed).
+  //
+  // Silent by design — the admin asked for no feedback on a heal that is
+  // restoring the state they already expressed via the roster. Failures still
+  // surface through reportWriteError's toast.
+  //
+  // Runs once per mount, not on every signups change: the inserts below update
+  // `signups`, which would re-run the effect, and a row the server hasn't
+  // acknowledged yet would look missing again and be inserted twice. The
+  // (event_id, golfer_id) upsert conflict target makes a duplicate harmless,
+  // but the guard keeps it from happening at all.
+  const healedRef = useRef(false);
+  useEffect(() => {
+    if (healedRef.current) return;
+    if (!golfers?.length || !events?.length) return; // initial load not in yet
+    healedRef.current = true;
+
+    const today = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local
+    const { add, removeIds } = reconcileSignups(golfers, events, signups, today);
+    if (!add.length && !removeIds.length) return;
+
+    if (add.length) {
+      // Temp ids keep the optimistic rows keyable until the real ones land,
+      // matching the convention elsewhere (>1e12 = not yet persisted).
+      const optimistic = add.map((r: any, i: number) => ({ ...r, signup_id: Date.now() + i + 1 }));
+      setSignups((p: any) => [...p, ...optimistic]);
+      supabase.from("event_signups").upsert(add, "event_id,golfer_id")
+        .then((inserted: any[]) => {
+          if (!inserted?.length) return;
+          // Swap temp ids for real ones, matching on (event_id, golfer_id) —
+          // the upsert's conflict target and the only stable key here.
+          setSignups((p: any) => p.map((s: any) => {
+            if (!(s.signup_id > 1e12)) return s;
+            const hit = inserted.find((r: any) => r.event_id === s.event_id && r.golfer_id === s.golfer_id);
+            return hit?.signup_id ? { ...s, signup_id: hit.signup_id } : s;
+          }));
+        })
+        .catch((e: any) => {
+          // Roll the optimistic rows back so the UI doesn't promise a sign-up
+          // slot the server never created.
+          setSignups((p: any) => p.filter((s: any) => !optimistic.some((o: any) => o.signup_id === s.signup_id)));
+          reportWriteError("Roster sync")(e);
+        });
+    }
+
+    if (removeIds.length) {
+      setSignups((p: any) => p.filter((s: any) => !removeIds.includes(s.signup_id)));
+      // No bulk delete on the wrapper — one call per row, same pattern as
+      // RSVPTab's removeGuest.
+      removeIds.forEach(id =>
+        supabase.from("event_signups").delete({ signup_id: id }).catch(reportWriteError("Roster sync")),
+      );
+    }
+  }, [golfers, events, signups, setSignups]);
 
   const startEdit = (ev: any) => {
     if (isEditLocked(ev)) return;
