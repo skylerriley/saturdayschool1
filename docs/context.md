@@ -45,6 +45,180 @@ generate/move/swap rely on its diff-writes for persistence.
 
 ## Features In Progress
 
+- DONE 2026-12-20: **Year-end REPORT CARD** (renamed from "Rewind" 2026-12-22 to
+  play off the league's Saturday School name — all USER-FACING copy says
+  "Report Card"; CODE IDENTIFIERS stay `rewind*`/`rw-*` deliberately, since
+  renaming files and types would be churn with no payoff). Per-golfer season
+  retrospective played as a story reel, in the highlights visual language. Available **Dec 20 – Jan 7
+  only** (`rewindWindow()`; in January it reports the PREVIOUS year).
+  Files: `src/lib/rewind.ts` (all math, pure), `tests/rewind.test.ts` (33 tests,
+  `node --test tests/rewind.test.ts`), and `src/tabs/leaderboard/rewind/`
+  (RewindViewer / RewindBanner / rewindShareImage / rewindShared).
+  **PARALLEL viewer, not an extension of HighlightsViewer** — that file is 1700
+  lines of per-EVENT sequence machinery (cooldowns, anti-repeat, tracers, social
+  rows) around the RecapCard model; Rewind is season-scoped and per-golfer, so it
+  reuses the CSS SHELL (.hl-overlay/.viewer/.v-progress/.beat-cap, hold-to-pause
+  freeze) and none of the state. Gesture contract matches exactly: left/right
+  third taps, centre dead, hold >180ms pauses and its release never navigates,
+  swipe-down closes.
+  11 cards: intro, overview (rounds/holes/**yards PLAYED** — "played" not
+  "walked", the league carts), months bar chart, season trend sparkline,
+  best round, worst round, favorite/**nemesis** hole, skins + $, gross birdies
+  with a **3-above/3-below rank snapshot**, most-frequent playing partner,
+  shareable recap (canvas 1080x1920 → Web Share API / PNG download).
+  COPY VOICE: **second person, always** ("You played 34 rounds"). A name appears
+  in exactly three places — the intro greeting (addressed TO them), the
+  partner's name (a genuine third person), and the recap byline + share image
+  (an artifact that leaves the phone). Third-person copy read like a report
+  about someone else and clashed with the birdie board, which always said "You".
+  VISUAL PASS 2026-12-21 (the build-order version "looked like a dev laid out
+  data"). Five changes, in order of impact: (1) PHOTOGRAPHY — every card now
+  sits on a real artistic course photo from `hole_images` (blurred 7px, graded,
+  plus film grain to kill OLED banding); the favourite/nemesis tiles show the
+  ACTUAL holes, green- vs red-graded. A flat gradient was the single biggest
+  "unfinished" tell. Falls back to the house gradient (.rw-nophoto), never a
+  flat fill. (2) ONE VERTICAL RHYTHM — content is bottom-anchored and reads
+  upward (section → headline → figure → support); the old centred blocks left
+  dead space above and below. (3) ONE HERO PER CARD — overview leads with
+  rounds (holes/yards demoted to a pair), skins leads with DOLLARS not a
+  2-up tie. (4) TABULAR FIGURES + tight tracking everywhere. (5) CAPTIONS NO
+  LONGER RESTATE THE FIGURE — "You played 29 rounds and 522 holes" under a 90pt
+  "29" was wasted space; every caption now adds context, comparison or
+  consequence the number can't show. The rule is commented at `cardCopy`.
+  The share image was rebuilt to match (3x2 grid, wordmark under the year,
+  area-filled sparkline).
+  REFINEMENT PASS 2026-12-21 (same day): (a) SCORECARD ROUND TOTALS — the
+  per-nine TOT columns only ever gave Out and In, so the figure a golfer
+  actually quotes (18-hole gross, with score-to-par, alongside the points it
+  earned) was missing; added as a two-up footer on the card. (b) SMART PHOTO
+  SELECTION — backgrounds were round-robin by card index, so the best-round
+  card could show a hole the golfer never mentioned. Cards that are ABOUT a
+  hole now use it: best/worst show the highest/lowest-scoring hole of THAT
+  round, the holes card shows the easiest hole. Everything else keeps the
+  stable rotation. (c) KEN BURNS — a 24s drift + 0.85s cross-fade per card
+  (four variants keyed off card index so consecutive cards never push the same
+  direction; duration deliberately exceeds the longest card so the motion never
+  parks). `key={bg${i}}` remounts the img to restart it; the .paused freeze
+  catches it for free; disabled under reduced motion. (d) COPY: "roughly XX
+  miles of golf", "Your worst round" (was "Not your best"), "Easiest and
+  hardest holes" (was "Friend and nemesis", tile tags now Easiest/Hardest to
+  match), "Skins won in '26", "Your go-to playing partner", and the birdie
+  headline states the figure ("You made 6 gross birdies or better this year")
+  so its sub and standalone number were both dropped as triplication.
+  Headlines are length-bucketed (`headSizeClass`, h-md/h-sm) so a
+  figure-bearing headline shrinks instead of running to three lines.
+  HEADER IS THREE TIERS, after a round of feedback: a small uppercase SECTION
+  label top-left (Overview / Performance / Highs & Lows / The Money / The
+  Field), a large serif HEADLINE directly above the stats, and an optional
+  one-line sub. The title used to live only in the 15px top-left eyebrow, which
+  older members missed; enlarging that corner text was the lazy fix, moving the
+  title to where the eye already is was the legible one.
+  The birdie board renders with the REAL leaderboard classes (`.finalboard` +
+  `.lb-row`/`.lb-rank-cell`/`.lb-name-*`/`.lb-score-*`, `.me-row` gold accent) —
+  the same board the highlights round-recap uses for final standings, so a
+  league board looks like a league board everywhere. Its grid drops the app's
+  4th THRU column, and the board scrolls internally (`min-height:0`) because 7
+  rows plus a stat block clipped the last row.
+  The PARTNER card shows the partner's FULL name, the rounds-together count as
+  a gold hero figure, and a **partnership verdict**: the member's own scoring
+  average in rounds paired with that partner vs. every other round. The verdict
+  is WITHHELD (`verdict: null`) unless BOTH sides have >= 3 rounds
+  (`MIN_PARTNER_COMPARE`) and the gap clears 1.0 points (`PARTNER_DELTA_POINTS`)
+  — on real data that correctly suppresses Charlie Cassidy's +7.5 from a single
+  round while surfacing Errol/Stuart +2.2 and Tony/Stuart −2.0.
+  The favorite/nemesis card NAMES ITS COURSE in the subheading — a season can
+  span several courses and hole 7 at Strawberry is not hole 7 at Oak Creek.
+  GRIND CARD 2026-12-22 ("Did you grind harder than Errol?"): longest run of
+  consecutive holes WITHOUT a blow-up (0 Stableford points), the member vs the
+  league's benchmark grinder, as two bars. The streak spans ROUNDS in date
+  order — "consecutive holes" means exactly that, and a run carrying from one
+  Saturday to the next is the brag. A hole with NO recorded score is SKIPPED,
+  not treated as a break (absence of evidence must not invent a blow-up).
+  Benchmark is `GRIND_BENCHMARK_NAME` in rewind.ts (currently "Errol", matched
+  on first name against the non-guest roster) — he has the league's lowest
+  blow-up rate by a clear margin (2026: 22 in 360 holes = 6.1%; next best at
+  that volume is Jake at 9.3%). **OMITTED FROM THE BENCHMARK'S OWN REWIND** —
+  you cannot out-grind yourself, asserted in tests. Also withheld under
+  `MIN_GRIND_HOLES` (54) so a short clean season can't "beat" a full-season
+  grinder on one tidy round. Real 2026: Errol 48; only Dave Metz beats it (52),
+  everyone else 10–45; Errol gets 11 cards, everyone else 12.
+  PASS 2026-12-22: renamed to Report Card (above); overview headline → "Your
+  year consisted of"; trend legend centre-aligned to match the chart; hole tile
+  tags back to Favorite/Nemesis (the headline carries easiest/hardest); grind
+  card MOVED BEFORE the partner card (both are "vs the field" beats; partner is
+  the warmer one to land on before the recap) and its subtext swapped from raw
+  counts to BLOW-UP RATES (14.9% of your holes vs 6.1% of Errol's) — the two
+  golfers play different hole totals, so counts needed mental arithmetic to
+  compare. Recap grid is now 3x3, RESULTS FIRST: 1st (gold) / 2nd (silver) /
+  skins won, then rounds / avg score / birdies, then avg pts / best / worst.
+  NEW `firsts`/`seconds` in rewind.ts follow THE LEAGUE'S OWN RULE, identical
+  to `seasonStats.golferStats` and the payout logic: a tie for 1st counts as a
+  1st for everyone in it, **and when 1st is TIED there is no 2nd place at all
+  that week** (the tied leaders take the whole pot, so nobody finishes 2nd).
+  Behind a SOLO winner, 2nd is the next distinct score and a tie for 2nd counts
+  for everyone in it; a 1st is never also a 2nd. Five tests cover the tie
+  cases. CORRECTED 2026-12-22 — the first implementation awarded a 2nd behind a
+  tied lead, which credited finishes the league neither recognises nor pays;
+  8 of 49 2026 events had a tied lead, so that was 10 phantom 2nds league-wide
+  (Tony 9→6, Vu 3→1, Errol 6→5, Jake 8→7, Dave 2→1, Pete 3→2). Cross-checked:
+  all 19 golfers' 1st/2nd now match `golferStats()` exactly.
+  Real 2026: Stuart 7/3, Joe 7/2, Tony 1/6.
+  The share image mirrors the in-app recap exactly (same nine figures, same
+  order, same medal colours).
+  LEGIBILITY + LAYOUT PASS 2026-12-22 (league's average member is 55+):
+  cards are now VERTICALLY CENTRED (`.rw-body{justify-content:center}`) — the
+  bottom-anchored first pass left up to 528px of dead space above the content
+  on a tall phone. `.rw-body.tall .rw-mid` is `flex:0 1 auto` (shrink, never
+  grow) so the group stays together instead of the headline pinning top and
+  the caption bottom. Section label is WHITE (was 50% white) and 13px. All
+  in-card support type up ~1.5-2px with muted greys lifted toward white;
+  headline/caption sizes were already right and are unchanged. Recap tile
+  figures 25→33px with 22px vertical padding.
+  THE SCORECARD IS A DELIBERATE EXCEPTION — an enlargement was tried and
+  REVERTED: 11 columns cannot carry body-copy sizes without the formatting
+  going wonky, and nobody expects a scorecard to be set large. What was
+  actually cluttering it was the `.sc-*` notation outlines (a 22px glyph box
+  around a 12.5px digit, plus a 2px outline at 2px offset); the box is now
+  19px with 1.5px borders/outlines at 1px offset, so the rings hug the
+  numbers. Shapes untouched (data-honesty rule).
+  Prompt sheet: `.rw-prompt-art` negative margins corrected to -28px/-24px to
+  match `.modal-sheet`'s actual padding (was -22px, leaving a white strip down
+  both sides and above) + the sheet's top radius.
+  ENTRY POINTS (spec): first-run prompt on open for an identified member →
+  dismissed/answered → banner at the top of the Leaderboard that **SUPPRESSES the
+  sign-up alert banner** (one slot) + a banner in Settings > Profile → once every
+  card has been viewed, the leaderboard banner retires and **only the Profile
+  entry remains**. State in localStorage `ss_rewind_seen_{season}_{gid}` /
+  `ss_rewind_done_{season}_{gid}`.
+  DATA GATES, all forced by real 2026 data and asserted in tests:
+  **2026-ONWARD ONLY** (2021-2025 are 100% `Total Only`, zero hole-by-hole rows);
+  scorecards are OPTIONAL on best/worst (only **8 of 19** golfers have cards at
+  BOTH ends — card-less rounds render a plain points treatment, never an empty
+  grid); favorite/nemesis holes are scoped to the golfer's most-played course
+  (hole 7 differs per course) with a 3-round minimum; busiest month named only
+  when UNIQUE; birdie ranks tie-aware (T4) and guest-excluded; partner
+  denominator is rounds PAIRED (~22 of 34) not rounds played; yardage uses the
+  course's MIDDLE tee and is labelled `~` because
+  `event_signups.tee_box_course_id` is set on only 42% of rounds.
+  `src/lib/rewind.ts` has **NO IMPORTS** on purpose (same as skins.ts /
+  finances.ts): the bare `node --test` type-stripper needs .ts extensions that
+  Vite then rejects, so dedupeLeaderboard + computeSkinWinners/SKIN_VALUE are
+  re-stated with pointers to their canonical source.
+  TWO BROWSER-ONLY BUGS found in the Playwright pass (neither visible to tsc):
+  (1) the Rewind hooks were declared BELOW App's `if(loading||!splashDone)
+  return(...)` early return → "Rendered more hooks than during the previous
+  render" the moment data arrived; they now sit above it with a comment saying
+  why. (2) The FIRST tap of every reel was swallowed — `onMove` measured against
+  a stale origin so dy cleared the drag threshold and the release took the swipe
+  branch; fixed with a `press.down` gate.
+  Verified on production data for all 19 members (Joe Fischman: 34 rounds, 612
+  holes, ~213,651 yards, 27 skins/$390, favorite #10 / nemesis #18, 6 birdies
+  12th of 19, partner Tony Del Duca 6 rounds at -1.5) + a 390px Playwright pass
+  across 5 golfers: all cards, zero horizontal overflow, nothing vertically
+  clipped, no console errors, all three banner states, the Dec 19/20 and
+  Jan 7/8 window boundaries, reduced motion, and the share PNG.
+  Tests: 23 (`node --test tests/rewind.test.ts`).
+
 - DONE 2026-12-20: Analytics > Overview **skins leader cards**. Two cards in the
   hero grid under High Score / Earnings: SKINS LEADER (most skins won this
   season) and SKINS AVG (highest skins per round). Math is a new

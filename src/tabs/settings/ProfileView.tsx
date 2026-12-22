@@ -35,7 +35,11 @@ function memberStanding(rows: any[], memberId: number, key: string) {
   return { ...row, pos, tied, rank: idx + 1 };
 }
 
-export function ProfileView({ golfer, golfers, events, leaderboard, holeScores, signups, onNavigateSeason, onNavigateTop15, onNavigateLastRound, onNavigateRsvp, onNavigateGroup, onNavigateH2H, onNavigateAnalytics, onClose }: any) {
+// `rewindBanner` is an optional node (the year-end Rewind entry). It renders
+// above the stats strip for the whole Dec 20 - Jan 7 window and is the ONLY
+// entry point left once the member has played the reel through, so it must not
+// be gated on anything else in here.
+export function ProfileView({ golfer, golfers, events, leaderboard, holeScores, signups, onNavigateSeason, onNavigateTop15, onNavigateLastRound, onNavigateRsvp, onNavigateGroup, onNavigateH2H, onNavigateAnalytics, onClose, rewindBanner }: any) {
   const memberId = golfer.golfer_id;
 
   const data = useMemo(() => {
@@ -252,6 +256,10 @@ export function ProfileView({ golfer, golfers, events, leaderboard, holeScores, 
           <div style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 4 }}>Your {season} season at a glance</div>
         </div>
       )}
+
+      {/* Year-end Rewind entry (Dec 20 - Jan 7). Sits above the stats so it is
+          the first thing seen during the window. */}
+      {rewindBanner ? <div style={{ margin: "14px 0 0" }}>{rewindBanner}</div> : null}
 
       {/* Quick stats strip — equal grid columns so the middle stat sits dead-center */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", maxWidth: 300, margin: "30px auto 22px" }}>

@@ -105,7 +105,7 @@ function PushNotificationButton(){
   );
 }
 
-export function SettingsTab({golfers=[],memberGolferId=null,onChangeMember,events=[],leaderboard=[],holeScores=[],signups=[],adminMode=false,previewMode=false,onTogglePreview,onNavigateSeason,onNavigateTop15,onNavigateLastRound,onNavigateRsvp,onNavigateGroup,onNavigateH2H,onNavigateAnalytics}:any){
+export function SettingsTab({golfers=[],memberGolferId=null,onChangeMember,events=[],leaderboard=[],holeScores=[],signups=[],adminMode=false,previewMode=false,onTogglePreview,onNavigateSeason,onNavigateTop15,onNavigateLastRound,onNavigateRsvp,onNavigateGroup,onNavigateH2H,onNavigateAnalytics,rewindBanner}:any){
   const [changelogOpen,setChangelogOpen]=useState(false);
   const memberGolfer=memberGolferId!=null?golfers.find((g:any)=>g.golfer_id===memberGolferId):null;
   // Default to Profile when an identity is set — that's the personal landing spot
@@ -217,6 +217,7 @@ export function SettingsTab({golfers=[],memberGolferId=null,onChangeMember,event
             onNavigateGroup={onNavigateGroup}
             onNavigateH2H={onNavigateH2H}
             onNavigateAnalytics={onNavigateAnalytics}
+            rewindBanner={rewindBanner}
           />
         ):(
           <div className="card" style={{padding:24,textAlign:"center",position:"relative",boxShadow:BEZEL_OUTER_SHADOW}}>
